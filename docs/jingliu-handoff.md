@@ -1,6 +1,6 @@
 # 静流（JingLiu）项目交接文档
 
-> 更新：2026-11-28 ｜ 仓库：`C:\Users\27025\Desktop\github\TrendRadar`（fork of sansan0/TrendRadar，master）
+> 更新：2026-11-30 ｜ 仓库：`C:\Users\27025\Desktop\github\TrendRadar`（fork of sansan0/TrendRadar，master）
 > App 版本 0.5.0 ｜ 读这一份即可接手。上游原版说明在 `docs/README-upstream.md`，设计方案在 `docs/jingliu-refactor-plan.md`。
 
 ---
@@ -9,19 +9,23 @@
 
 **一句话**：在 TrendRadar（多平台热榜聚合）上的二开，做成「推送即契约」的个人信息哨兵——每条推送自带命中理由、同一内容全生命周期只推一次。**云端全链路已上线，手机 App 已装机验收（用户满意），电脑关机不影响手机。**
 
+> ⚠️ 2026-11-30 发现：本机兜底管道此前一直空转（GBK 编码把版本检查打崩，见坑 P5），App 里 11-27～11-30 是旧数据。已修复并跑通一轮（72 条契约、9 份报告、state.db 393KB 已回传）。GH Actions 侧定位到 **repo 级队列损坏**（G1）。
+
 | 模块 | 状态 | 说明 |
 |------|------|------|
 | 云端 Worker API（`jingliu-api`） | ✅ 生产运行 | 固定地址 `https://jingliu.ktec0230.de5.net`，数据全存 Cloudflare KV |
-| 管道定时任务 | ✅ 运行中（本机兜底） | **GH Actions 调度故障未解**（见坑 G1），兜底=本机计划任务每小时跑 |
+| 管道定时任务 | ⚠️ 本机兜底刚刚修复可用 | 兜底此前空转（P5）；11-30 22:20 手动跑通一轮。**GH Actions 调度故障已定位到 repo 级队列损坏**（见坑 G1） |
 | 推送链路 | ✅ | 契约落台账 → App 轮询 → 本地通知（无 Google 依赖） |
 | 安卓 App（mobile/，Expo 58） | ✅ v0.5.0 装机验收 | 图标/分组翻页/热榜/源管理/兴趣/报告/文章页；**本地 Docker 构建**出包 |
 | AI 筛选 | ⏳ **只差 key** | 模型已配（deepseek-v4-flash），等用户提供 DeepSeek key → GH secret `AI_API_KEY` + bat 加行 |
 | 摘要池（digest） | ✅ 已开启 | 4h 攒批低置信度；攒够第一批后推送流出现汇总条目 |
-| 报告历史 | ✅ | 云端 8 份+索引，App 热榜页「报告」按钮 |
+| 报告历史 | ✅ | 云端 10 份+索引（11-30 两轮各新增 1 份），App 热榜页「报告」按钮 |
 | 网页监控源管理 | ✅ App 化 | 源 Tab 第三区，overlay→state.db upsert 闭环实测 |
 | README | ✅ | 已重写为静流定位（上游原版移至 docs/README-upstream.md） |
 
-**测试基线**：`uv run pytest tests/ -q` → **87 passed + 35 subtests**（每次改后端必跑）。App：`npx tsc --noEmit` + `npx expo-doctor` 20/20。
+**测试基线**：`uv run pytest tests/ -q` → **87 passed + 35 subtests**（每次改后端必跑；11-30 复测通过）。App：`npx tsc --noEmit` + `npx expo-doctor` 20/20。
+
+**不要提交的产物**：根目录 `index.html` 是 `report/generator.py:242` 每轮重写的报告快照（Pages 未启用，纯噪音），已 `git rm --cached` 并写进 .gitignore；`output/`、`start-pipeline.bat` 同样不入库。
 
 ---
 
@@ -53,7 +57,8 @@ trendradar/jingliu/
 └── cloud_sync.py         云同步：sync-in/sync-out（stdlib；overlay 应用+feed 导出+报告上传）
 trendradar/core/loader.py 静流锚点×2：jingliu 配置段 + _apply_jingliu_sources_overlay（App 源开关生效点）
 config/config.yaml        jingliu.enabled=true、digest.enabled=true、AI 模型 deepseek/deepseek-v4-flash
-.github/workflows/hotnews.yml  （crawler.yml 改名——绕 fork 调度卡死；**调度故障未解，从未成功跑过**）
+.github/workflows/hotnews.yml  （crawler.yml 改名——绕 fork 调度卡死；**从未成功跑过**，G1）
+.github/workflows/scheduler-probe.yml   调度探针（单 echo，手动 dispatch）——用它判断 GH 队列是否恢复；也跑就说明 repo 级坏了
 cloudflare-worker/        worker.js + wrangler.toml（App API + /internal 同步通道；改完 wrangler deploy）
 mobile/                   Expo 58 + RN 0.88 + TS strict
 ├── src/api/              分域：types/client/contracts/hotlist/interests/sources + index 桶导出
@@ -74,8 +79,9 @@ start-pipeline.bat        兜底管道启动（凭据在内，gitignore；schtas
 
 | 要做什么 | 怎么做 |
 |---|---|
-| 查手机为什么没新内容 | `schtasks /query /tn "JingLiuPipeline"` 确认任务在；看 `output/pipeline-cron.log` 尾部 |
-| 手动跑一轮管道 | `cd TrendRadar && cmd //c start-pipeline.bat`（日志 output/pipeline-cron.log） |
+| 查手机为什么没新内容 | ① `schtasks /query /tn "JingLiuPipeline"` 确认任务在；② 日志尾段有 `[静流] 门控通过 N 条` 才算真跑；③ 有 `UnicodeEncodeError` 就是 P5 复发；④ `feed.json 已上传（xxx 字节）` 体积长期不变=空转 |
+| 手动跑一轮管道 | PowerShell：`& "C:\Users\27025\Desktop\github\TrendRadar\start-pipeline.bat"`（Git Bash 里跑 `cmd //c` 会停在交互提示符，别用）。日志 output/pipeline-cron.log，新版尾段是 UTF-8 |
+| 单独跑某个阶段 | `uv run python -m trendradar.jingliu.cloud_sync sync-in` → `uv run python -m trendradar` → `... sync-out`（需先 export JINGLIU_WORKER_URL/SYNC_TOKEN/API_TOKEN 与 PYTHONIOENCODING=utf-8） |
 | 出正式 APK | `MSYS_NO_PATHCONV=1 docker run --rm -v "C:\Users\27025\Desktop\github\TrendRadar\mobile:/w" -v "D:\K\zcode\jl-builder\gradle-props:/root/gradle-props" -v "jingliu-gradle-home:/root/.gradle-home" -e GRADLE_USER_HOME=/root/.gradle-home -w /w/android jingliu-builder bash -c "cp /root/gradle-props/gradle.properties /root/.gradle-home/gradle.properties && ./gradlew assembleRelease --no-daemon"`（产物 mobile/android/app/build/outputs/apk/release/；Docker Desktop 须在运行） |
 | 改 Worker/加端点 | 编辑 cloudflare-worker/worker.js → `cd cloudflare-worker && npx wrangler deploy` |
 | 撤掉本机兜底（GH 修好后） | `schtasks /delete /tn "JingLiuPipeline" /f` + 删 start-pipeline.bat |
@@ -108,8 +114,9 @@ KV 键位：`state.db`、`feed.json`、`feedback`、`interests:ai_interests`、`
 ## 6. 坑清单（按主题合并；**接手前必读**）
 
 ### G. 全局/部署坑
-- **G1 GH Actions 调度故障（未解）**：本仓库所有 run 卡 pre-queue（jobs=0、cancel 报 409 not queued yet、rerun 报 already running；状态页 operational）。已试：API 强制 enable、crawler.yml→hotnews.yml 改名重注册、删僵尸 run——均无效。**兜底=本机 schtasks JingLiuPipeline**。恢复后撤兜底
-- **G2 试用版 Check-In**：上游 hotnews.yml 7 天不点 Check In 定时任务自停（网页 Actions 手动跑 Check In 工作流续期）；嫌烦可移除机制（fork 自主）
+- **G1 GH Actions 调度故障（11-30 定位到 repo 级队列损坏，未解）**：本仓库所有 run 永远 `queued`、`jobs=0`，最早的已挂 15 天。**证据链**：① 新增最小探针工作流 `.github/workflows/scheduler-probe.yml`（只有一个 echo），同样 0 job；② `POST /actions/runs/:id/force-cancel` 返回 **409 "Cannot cancel a workflow run that has not been queued yet"**——GitHub 后端根本没把它放进执行队列；③ Actions 全关再全开（`PUT actions/permissions` enabled=false→true）无效；④ **同账号另一仓库（KTEC0230/workflow）跑同一份探针，60 秒内 completed、jobs=1** → 账号没被封，是 TrendRadar 这个 fork 的队列实体坏了（疑似 11-11 那次「取消 340 万 run」事故的残留）。
+  **只剩两条路**：开 GH support ticket（点名仓库 id，附上面 ④ 的对照证据）；或**新建一个仓库**（不要 rename，改名不会换队列）把 master 推过去、重配两个 secret。修好前兜底=本机 schtasks `JingLiuPipeline`（P5 修复后可用，但只在开机时有效）
+- **G1b 试用版 Check-In**：上游 hotnews.yml 7 天不点 Check In 定时任务自停（网页 Actions 手动跑 Check In 工作流续期）；嫌烦可移除机制（fork 自主）。**注意：现在 Actions 起不来，这个 7 天倒计时本身也在走，等 G1 修好后第一件事是点一次 Check In**
 - **G3 CF zone ktec0230.de5.net 按 UA 拦 Python-urllib**（403/1010）：给此 zone 写脚本必带浏览器 UA；curl/okhttp/ReactNative 放行
 - **G4 KV 单值 25MiB 上限**；KV 最终一致 ~60s；workers.dev 裸域名大陆不可达（必须自定义域）
 
@@ -118,6 +125,7 @@ KV 键位：`state.db`、`feed.json`、`feedback`、`interests:ai_interests`、`
 - **P2 bat 文件禁写中文**（cmd 按 GBK 解析 UTF-8 会把注释行当命令执行）；HTML 报告自动弹窗用 `GITHUB_ACTIONS=true` 环境变量抑制
 - **P3 契约门控**：`_has_jingliu_push_configured` 已改为「jingliu_enabled 即视为已配置」——别再让它要求 APNs/FCM token，否则热榜/RSS 契约静默消失（网页监控契约走 MonitorScheduler 独立路径，曾掩盖此 bug）
 - **P4 信息源 overlay 三件套**（interests/sources_config/webpage_sources）：App 写 KV → sync-in 落 output/state/ → loader/应用脚本生效。overlay 是唯一真源，**不改 config.yaml 本体**（dump 丢注释）；网页源按 config.url upsert，app_managed 标记的才随 overlay 删除
+- **P5 编码坑（11-30，最坑的一次）**：计划任务用 SYSTEM 跑 bat，控制台代码页是 GBK；上游 6.12.0 发布后 `version.py:91` 打印 `⚠️ 需要更新` → `UnicodeEncodeError` 直接终止 `python -m trendradar`，**抓取一步都没跑**，而 sync-out 照常把旧 state.db/feed.json 传一遍、`exit=0`、日志看着像成功——静默空转 3 天。修复：start-pipeline.bat 加 `chcp 65001` + `set PYTHONIOENCODING=utf-8` + `set PYTHONUTF8=1`。**排查信号**：日志出现 `UnicodeEncodeError`，或 `feed.json 已上传（188292 字节…）` 这种体积长期不变
 
 ### A. App 坑
 - **A1 闪退档案**（正式版无声闪退→查 expo-doctor + 解剖 APK）：①缺 react peer ②缺 expo-font（@expo/vector-icons 的原生 peer）③**R8 混淆裁掉 expo-device**——SDK 58 模板默认 `enableMinifyInReleaseBuilds=true`，已用 expo-build-properties `android.enableMinifyInReleaseBuilds=false` 根治；**android/ 已入库，勿再用 prebuild --clean 重生成**（会丢签名配置）
@@ -141,7 +149,7 @@ KV 键位：`state.db`、`feed.json`、`feedback`、`interests:ai_interests`、`
 ## 7. 路线图（未完成）
 
 1. **AI key 接线**（等用户提供 DeepSeek key）：GH secret `AI_API_KEY` + start-pipeline.bat 加行 → AI 筛选/AI 理由/分析/翻译全活
-2. **GH Actions 调度故障**：持续观察（或开 GH support ticket）；修好后撤本机兜底
+2. **GH Actions（G1）**：二选一——① 开 support ticket（附同账号仓库能跑、本仓库 0 job 的对照证据）；② 新建仓库迁移（预计能绕开坏队列，成本：重配 2 个 secret + 改 remote）。修好后第一件事是跑一次 Check In，然后撤本机兜底
 3. 摘要池观察：首批 digest 汇总条目出现后验证体验
 4. 网页监控实战：用户在 App 加第一个真实监控源后验证闭环
 5. 远期可选：抖音源（需 RSSHub 实例）、报告 KV 老文件清理、App 内搜索

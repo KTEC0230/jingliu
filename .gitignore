@@ -13,3 +13,8 @@ output/
 .pytest_cache/
 start-api.bat
 jinliu-3f1a4-firebase-adminsdk-*.json
+start-pipeline.bat
+output/pipeline-cron.log
+
+# 报告产物（report/generator.py 每轮重写，Pages 未启用）
+index.html
