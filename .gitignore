@@ -18,3 +18,6 @@ output/pipeline-cron.log
 
 # 报告产物（report/generator.py 每轮重写，Pages 未启用）
 index.html
+
+# wrangler 本地缓存
+cloudflare-worker/.wrangler/
