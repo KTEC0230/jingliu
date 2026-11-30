@@ -1,4 +1,4 @@
-name: ZZ Diag
+name: Scheduler Probe
 
 on:
   workflow_dispatch:
