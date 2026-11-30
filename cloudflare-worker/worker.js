@@ -348,6 +348,14 @@ async function handleInternalApi(request, url, env) {
     await env.KV.put(`report/${reportPutMatch[1]}`, body);
     return json({ ok: true });
   }
+  if (method === "GET" && path === "/internal/report-index") {
+    // sync-out 在无状态 runner 上要先读远端索引再合并，否则会把历史冲成 1 份
+    const raw = await env.KV.get(KEY_REPORT_INDEX);
+    if (!raw) return json({ error: "报告索引不存在" }, 404);
+    return new Response(raw, {
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+  }
   if (method === "PUT" && path === "/internal/report-index") {
     const body = await readJson(request, 1024 * 1024);
     if (!body || !Array.isArray(body.reports)) return json({ error: "reports 必须为数组" }, 400);

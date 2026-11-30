@@ -111,7 +111,7 @@ start-pipeline.bat        兜底管道启动（凭据在内，gitignore；schtas
 | GET /api/interests / PUT | Bearer | 兴趣文件（KV overlay；sync-in 回写 config） |
 | GET /api/sources-config / PUT | Bearer | 热榜平台/RSS overlay + catalog |
 | GET /api/webpage-sources / PUT | Bearer | 网页监控 overlay + state.db 实况 |
-| /internal/state.db、feed.json、report.html、report/<name>、report-index、sources-config、webpage-sources、interests | Bearer **SYNC** | 仅 GH/本机管道同步用；无 overlay 的 GET 返回 404 |
+| /internal/state.db、feed.json、report.html、report/<name>、report-index、sources-config、webpage-sources、interests | Bearer **SYNC** | 仅 GH/本机管道同步用；无 overlay 的 GET 返回 404。**report-index 支持 GET**（11-30 新增，sync-out 合并远端索引用；没有它会把历史冲成 1 份） |
 
 KV 键位：`state.db`、`feed.json`、`feedback`、`interests:ai_interests`、`interests:frequency_words`、`sources_config.json`、`webpage_sources.json`、`report.html`、`report_index.json`、`report/<name>.html`。
 
