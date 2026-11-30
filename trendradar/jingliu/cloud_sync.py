@@ -346,10 +346,29 @@ def _build_hotlist(data_dir: str) -> dict:
         conn.close()
 
 
+def _merge_report_index(local: list, remote: list, limit: int = 10) -> list:
+    """本地优先合并远端报告索引，按 date+time 倒序取前 limit 份（按 name 去重）。
+
+    GH Actions 每次都是全新 runner，本地只有本轮那一份报告；直接用本地索引覆盖
+    云端会把历史全部冲掉（11-30 迁移时踩过，10 份变 1 份）。
+    """
+    seen: set = set()
+    merged: list = []
+    for entry in list(local) + list(remote):
+        name = entry.get("name")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        merged.append(entry)
+    merged.sort(key=lambda e: (str(e.get("date") or ""), str(e.get("time") or "")), reverse=True)
+    return merged[:limit]
+
+
 def _upload_report(url: str, token: str) -> None:
     """上传 HTML 报告到 KV：current.html（今日）+ 最近 10 份历史报告 + 索引。
 
     本地 output/state/reports_uploaded.json 记账防重传（按 output 相对路径）。
+    索引与远端合并后再写，避免新 runner 覆盖云端历史。
     """
     report = Path("output/html/latest/current.html")
     if not report.exists():
@@ -372,13 +391,29 @@ def _upload_report(url: str, token: str) -> None:
             continue
         candidates.append(f)
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    index = []
-    uploaded_now = 0
+
+    local_index = []
+    local_by_name = {}
     for f in candidates[:10]:
         rel_name = f"{f.parent.name}-{f.stem}.html"
-        entry = {"name": rel_name, "date": f.parent.name, "time": f.stem, "size": f.stat().st_size}
-        index.append(entry)
-        if rel_name in done:
+        local_index.append({"name": rel_name, "date": f.parent.name, "time": f.stem,
+                            "size": f.stat().st_size})
+        local_by_name[rel_name] = f
+
+    remote_index = []
+    raw = _request("GET", f"{url}/internal/report-index", token)
+    if raw:
+        try:
+            remote_index = (json.loads(raw.decode("utf-8")) or {}).get("reports") or []
+        except Exception as e:
+            print(f"[静流云同步] 远端报告索引解析失败（按空处理）: {e}")
+
+    index = _merge_report_index(local_index, remote_index)
+    uploaded_now = 0
+    for entry in index:
+        rel_name = entry["name"]
+        f = local_by_name.get(rel_name)
+        if f is None or rel_name in done:
             continue
         blob = f.read_bytes()
         _request("PUT", f"{url}/internal/report/{rel_name}", token, data=blob, content_type="text/html")
